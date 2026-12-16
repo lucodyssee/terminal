@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terminal BLE JDY-24M</title>
+<style>
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#000;color:#ddd;font-family:sans-serif}
+.bar{display:flex;gap:6px;padding:6px;flex-wrap:wrap;align-items:center}
+button,select,input{font-size:15px;padding:8px;background:#222;color:#eee;border:1px solid #555;border-radius:6px}
+#log{flex:1;overflow:auto;margin:0;padding:8px;white-space:pre-wrap;word-break:break-all;font:16px "IBMVGA",monospace;color:#3f6}
+#msg{flex:1;min-width:0;font-family:"IBMVGA",monospace}
+</style></head><body>
+<div class="bar"><button id="con">Connecter</button><span id="st">Déconnecté</span>
+<select id="enc"><option value="cp437">IBM437</option><option value="utf8">UTF-8</option></select>
+<select id="eol"><option value="crlf">CR+LF</option><option value="lf">LF</option><option value="cr">CR</option><option value="">aucune</option></select>
+<label><input type="checkbox" id="hex"> HEX</label><button id="clr">Effacer</button>
+<label>Police .ttf/.woff <input type="file" id="font" accept=".ttf,.woff,.woff2"></label></div>
+<pre id="log"></pre>
+<div class="bar" id="macros"></div>
+<div class="bar"><input id="msg" autocomplete="off" placeholder="Texte à envoyer"><button id="send">Envoyer</button></div>
+<script>
+const HI="\u00c7\u00fc\u00e9\u00e2\u00e4\u00e0\u00e5\u00e7\u00ea\u00eb\u00e8\u00ef\u00ee\u00ec\u00c4\u00c5\u00c9\u00e6\u00c6\u00f4\u00f6\u00f2\u00fb\u00f9\u00ff\u00d6\u00dc\u00a2\u00a3\u00a5\u20a7\u0192\u00e1\u00ed\u00f3\u00fa\u00f1\u00d1\u00aa\u00ba\u00bf\u2310\u00ac\u00bd\u00bc\u00a1\u00ab\u00bb\u2591\u2592\u2593\u2502\u2524\u2561\u2562\u2556\u2555\u2563\u2551\u2557\u255d\u255c\u255b\u2510\u2514\u2534\u252c\u251c\u2500\u253c\u255e\u255f\u255a\u2554\u2569\u2566\u2560\u2550\u256c\u2567\u2568\u2564\u2565\u2559\u2558\u2552\u2553\u256b\u256a\u2518\u250c\u2588\u2584\u258c\u2590\u2580\u03b1\u00df\u0393\u03c0\u03a3\u03c3\u00b5\u03c4\u03a6\u0398\u03a9\u03b4\u221e\u03c6\u03b5\u2229\u2261\u00b1\u2265\u2264\u2320\u2321\u00f7\u2248\u00b0\u2219\u00b7\u221a\u207f\u00b2\u25a0\u00a0", $=id=>document.getElementById(id);
+const SVC=0xffe0, CHR=0xffe1;
+let dev, chr, utf=new TextDecoder(), queue=Promise.resolve();
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+function print(t){const l=$('log');l.append(t);while(l.childNodes.length>2000)l.firstChild.remove();l.scrollTop=l.scrollHeight}
+function decode(b){
+ if($('hex').checked)return [...b].map(x=>x.toString(16).padStart(2,'0').toUpperCase()).join(' ')+' ';
+ if($('enc').value==='utf8')return utf.decode(b,{stream:true});
+ return [...b].map(x=>x<128?(x===13?'':String.fromCharCode(x)):HI[x-128]).join('')}
+function encode(s){
+ if($('enc').value==='utf8')return new TextEncoder().encode(s);
+ return Uint8Array.from([...s],c=>{const n=c.charCodeAt(0);if(n<128)return n;const i=HI.indexOf(c);return i<0?63:i+128})}
+async function connect(){
+ if(!navigator.bluetooth){print('Web Bluetooth indisponible : utilisez Chrome sur Android, page en HTTPS.\n');return}
+ try{
+  dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SVC]});
+  dev.addEventListener('gattserverdisconnected',()=>{chr=null;$('st').textContent='Déconnecté';$('con').textContent='Connecter'});
+  $('st').textContent='Connexion…';
+  const s=await (await dev.gatt.connect()).getPrimaryService(SVC);
+  chr=await s.getCharacteristic(CHR);
+  chr.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;print(decode(new Uint8Array(v.buffer,v.byteOffset,v.byteLength)))});
+  await chr.startNotifications();
+  $('st').textContent=dev.name||'Connecté';$('con').textContent='Déconnecter';
+ }catch(e){$('st').textContent='Déconnecté';print('Erreur : '+e.message+'\n');if(dev&&dev.gatt.connected)dev.gatt.disconnect()}}
+function send(text){
+ if(!chr){print('Non connecté.\n');return}
+ const end={crlf:'\r\n',lf:'\n',cr:'\r','':''}[$('eol').value], data=encode(text+end), c=chr;
+ queue=queue.then(async()=>{for(let i=0;i<data.length;i+=20){const p=data.slice(i,i+20);
+   if(c.properties.writeWithoutResponse)await c.writeValueWithoutResponse(p);else await c.writeValueWithResponse(p)}
+  print('\n> '+text+'\n')}).catch(e=>print('Erreur envoi : '+e.message+'\n'))}
+$('con').onclick=()=>dev&&dev.gatt.connected?dev.gatt.disconnect():connect();
+$('send').onclick=()=>{send($('msg').value);$('msg').value=''};
+$('msg').onkeydown=e=>{if(e.key==='Enter')$('send').click()};
+$('clr').onclick=()=>$('log').textContent='';
+$('font').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ try{const ff=new FontFace('IBMVGA',await f.arrayBuffer());await ff.load();document.fonts.add(ff);print('Police chargée.\n')}catch(x){print('Police illisible.\n')}};
+for(let i=1;i<=4;i++){const b=document.createElement('button');let m=JSON.parse(store.get('m'+i)||'null')||{n:'M'+i,v:''},t,long=false;b.textContent=m.n;
+ const edit=()=>{const v=prompt('Commande de la macro (vide = annuler)',m.v);if(v){m={n:v.slice(0,8),v};b.textContent=m.n;store.set('m'+i,JSON.stringify(m))}};
+ b.onpointerdown=()=>{long=false;t=setTimeout(()=>{long=true;edit()},600)};
+ b.onpointerup=b.onpointerleave=()=>clearTimeout(t);b.oncontextmenu=e=>e.preventDefault();
+ b.onclick=()=>{if(long)return;m.v?send(m.v):edit()};$('macros').append(b)}
+</script></body></html>
