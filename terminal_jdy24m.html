@@ -35,8 +35,9 @@ async function connect(){
   dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SVC]});
   dev.addEventListener('gattserverdisconnected',()=>{chr=null;$('st').textContent='Déconnecté';$('con').textContent='Connecter'});
   $('st').textContent='Connexion…';
-  const s=await (await dev.gatt.connect()).getPrimaryService(SVC);
-  chr=await s.getCharacteristic(CHR);
+  for(let i=1;;i++){
+   try{const s=await (await dev.gatt.connect()).getPrimaryService(SVC);chr=await s.getCharacteristic(CHR);break}
+   catch(e){if(i>=5)throw e;print('Essai '+i+' échoué : '+e.message+'\n');if(dev.gatt.connected)dev.gatt.disconnect();await new Promise(r=>setTimeout(r,1500))}}
   chr.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;print(decode(new Uint8Array(v.buffer,v.byteOffset,v.byteLength)))});
   await chr.startNotifications();
   $('st').textContent=dev.name||'Connecté';$('con').textContent='Déconnecter';
